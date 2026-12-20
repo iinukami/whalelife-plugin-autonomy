@@ -8,6 +8,7 @@ import { defaults, settings, sleeping, probability, type Settings } from './conf
 import { Documents, Intents, digest, text, iso, type Intent } from './storage.ts';
 import { QqContinuation } from './qq-continuation.ts';
 import { QqInterruptions, type QqInterruption } from './qq-interruption.ts';
+import { registerMarketplace } from './marketplace.ts';
 
 export type Decision = 'no_action' | 'acted';
 export type Phase = 'queued' | 'cancelled' | 'running' | 'settling' | 'completed' | 'failed' | 'interrupted' | 'uncertain' | 'busy';
@@ -61,6 +62,7 @@ interface Active {
   id: string; session: string; controller: AbortController; task: Promise<void>;
   completed: boolean; finishing: boolean; started: boolean; run: RunRecord;
   readQqText?: boolean; qqOutcome?: string; recovery?: Recovery; checkedDraft?: boolean;
+  closeMarketplace?: () => void;
 }
 export interface RuntimeOptions { now?: () => number; random?: () => number; timers?: boolean; }
 
@@ -556,6 +558,9 @@ export class Autonomy {
     this.qqReadTurns.delete(job.session);
     this.draftTurn = undefined;
     this.active = job;
+    // Expose the catalog only after this judgment has the execution slot.
+    try { job.closeMarketplace = registerMarketplace(this.ctx, job.session, job.controller.signal); }
+    catch { this.log('商店暂不可用', '本次判断继续使用其他能力。'); }
     return true;
   }
   private async execute(active: Active, run: RunRecord) {
@@ -602,6 +607,7 @@ export class Autonomy {
         this.log(!active.started ? '排队结束，未执行' : busy ? '跳过' : '未正常结束', reason);
       }
     } finally {
+      active.closeMarketplace?.();
       if (this.draftTurn?.run === active.id) this.draftTurn = undefined;
       // Even persisting the failure state can fail. Once the job leaves memory,
       // revisit its durable state on recovery instead of leaving it running forever.
